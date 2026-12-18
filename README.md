@@ -18,6 +18,7 @@ Warden aims to solve this problem by leveraging the Cloudflare Workers ecosystem
 * **File Attachments:** Optional Cloudflare KV or R2 storage for attachments.
 * **Bitwarden Send:** Share encrypted text or files via a link.
 * **Device Management:** View and revoke active sessions.
+* **Personal API Key (opt-in):** View or rotate your key under **Settings > Security > Keys** and use it with `bw login --apikey`.
 * **Live Sync & Push Notifications:** Real-time vault updates via WebSocket and mobile push.
 * **TOTP Support:** Store and generate Time-based One-Time Passwords.
 * **Bitwarden Compatible:** Works with official Bitwarden clients.
@@ -86,7 +87,7 @@ It's highly recommended to deploy your own instance since the demo can hit the r
 
 ## Frontend (Web Vault)
 
-The frontend is bundled with the Worker using [Cloudflare Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/). The GitHub Actions workflows download a **pinned** [bw_web_builds](https://github.com/dani-garcia/bw_web_builds) (Vaultwarden web vault) release (default: `v2026.4.1`) and deploy it together with the backend. You can override it via GitHub Actions Variables (`BW_WEB_VERSION` for prod, `BW_WEB_VERSION_DEV` for dev), or set it to `latest` to follow upstream.
+The frontend is bundled with the Worker using [Cloudflare Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/). The GitHub Actions workflows download a **pinned** [bw_web_builds](https://github.com/dani-garcia/bw_web_builds) (Vaultwarden web vault) release (default: `v2026.6.4`) and deploy it together with the backend. You can override it via GitHub Actions Variables (`BW_WEB_VERSION` for prod, `BW_WEB_VERSION_DEV` for dev), or set it to `latest` to follow upstream.
 
 **How it works:**
 - Static files (HTML, CSS, JS) are served directly by Cloudflare's edge network.
@@ -143,7 +144,9 @@ This project includes rate limiting powered by [Cloudflare's Rate Limiting API](
 
 | Endpoint | Rate Limit | Key Type | Purpose |
 |----------|------------|----------|---------|
-| `/identity/connect/token` | 5 req/min | Email address | Prevent password brute force |
+| `/identity/connect/token` (password grant) | 5 req/min per email + 5 req/min per IP | Email + IP address | Prevent password brute force and credential stuffing |
+| `/identity/connect/token` (send access) | 15 req/min | IP address | Prevent Send password brute force |
+| `/api/sends/access/*` (password protected) | 10 req/min | IP address | Prevent Send password brute force |
 | `/api/accounts/register` | 5 req/min | IP address | Prevent mass registration & email enumeration |
 | `/api/accounts/prelogin` | 5 req/min | IP address | Prevent email enumeration |
 
@@ -155,6 +158,12 @@ name = "LOGIN_RATE_LIMITER"
 namespace_id = "1001"
 # Adjust limit (requests) and period (10 or 60 seconds)
 simple = { limit = 5, period = 60 }
+
+[[ratelimits]]
+name = "SEND_ACCESS_RATE_LIMITER"
+namespace_id = "1003"
+# Public Send password checks use a slightly wider IP limit.
+simple = { limit = 10, period = 60 }
 ```
 
 > [!NOTE]
@@ -230,6 +239,9 @@ Configure environment variables in `wrangler.toml` under `[vars]`, or set them v
   - Controls showing the registration button in the client UI (server behavior unchanged).
 * **`AUTHENTICATOR_DISABLE_TIME_DRIFT`** (Optional, Default: `false`): 
   - Set to `true` to disable ±1 time step drift for TOTP validation.
+* **`API_KEY_ENABLED`** (Optional, Default: `false`): 
+  - Set to `true` to enable personal API keys. While disabled, authenticated view and rotate requests with the correct master password return an empty key (`apiKey: null`), and login with a stored key is rejected. Stored keys are available again when re-enabled.
+  - Personal API keys are long-lived credentials stored in plaintext in D1 and its backups so users can view them again. A copy of the key and its client ID can be used to obtain access tokens without 2FA. Keep D1 backups private and rotate exposed keys.
 * **`ATTACHMENT_MAX_BYTES`** (Optional): 
   - Max size for individual attachment files. 
   - Example: `104857600` for 100MB.
